@@ -1,0 +1,450 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"/>
+<title>Paper Plane Dash — Dhruv Edition</title>
+<style>
+  :root{
+    --bg1:#0b1022; --bg2:#0f1a3a; --panel:#101828; --text:#e6edf6; --muted:#94a3b8; --accent:#22d3ee; --accent2:#a78bfa;
+  }
+  html,body { margin:0; height:100%; background: radial-gradient(1200px 600px at 50% -100px, #142148 0%, var(--bg1) 60%, #060913 100%); color:var(--text); font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; overflow:hidden;}
+  #ui { position:fixed; inset:0; pointer-events:none; }
+  .bar { position:absolute; top:10px; left:50%; transform:translateX(-50%); background:rgba(16,24,40,.6); border:1px solid rgba(255,255,255,.08); backdrop-filter:blur(6px); padding:8px 12px; border-radius:14px; display:flex; gap:14px; align-items:center; pointer-events:auto; }
+  .pill { padding:6px 10px; border-radius:999px; background:rgba(255,255,255,.06); border:1px solid rgba(255,255,255,.08); font-size:13px; }
+  .btn { cursor:pointer; user-select:none; padding:8px 12px; border-radius:12px; border:1px solid rgba(255,255,255,.14); background:linear-gradient(180deg, rgba(255,255,255,.12), rgba(255,255,255,.04)); color:var(--text); transition:transform .05s; }
+  .btn:active { transform:translateY(1px); }
+  .right { position:absolute; top:10px; right:10px; display:flex; gap:10px; pointer-events:auto; }
+  .left { position:absolute; top:10px; left:10px; display:flex; gap:10px; pointer-events:auto; }
+  #hint { position:absolute; bottom:12px; left:50%; transform:translateX(-50%); font-size:13px; color:var(--muted); background:rgba(255,255,255,.06); border:1px solid rgba(255,255,255,.08); padding:8px 10px; border-radius:10px; pointer-events:auto; }
+  /* Start overlay */
+  #start {
+    position:fixed; inset:0; display:flex; align-items:center; justify-content:center; flex-direction:column; gap:18px;
+    background: radial-gradient(1000px 500px at 50% -150px, #1a2a63 0%, #0c142f 50%, #060913 100%);
+    pointer-events:auto;
+  }
+  #title { font-size:28px; font-weight:800; letter-spacing:.5px; }
+  #subtitle { color:var(--muted); }
+  /* Joystick */
+  #stickWrap { position:fixed; bottom:28px; left:28px; width:120px; height:120px; border-radius:50%; background:rgba(255,255,255,.06); border:1px solid rgba(255,255,255,.1); backdrop-filter:blur(6px); touch-action:none; pointer-events:auto; }
+  #stick { position:absolute; left:50%; top:50%; width:56px; height:56px; border-radius:50%; transform:translate(-50%,-50%); background:linear-gradient(180deg, rgba(255,255,255,.25), rgba(255,255,255,.08)); border:1px solid rgba(255,255,255,.25);}
+  /* Mobile helper */
+  @media (pointer: coarse) {
+    #hint { bottom: 144px; }
+  }
+  canvas { display:block; width:100vw; height:100vh; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div id="ui" aria-live="polite">
+  <div class="left">
+    <div class="pill" id="score">Score: 0</div>
+    <div class="pill" id="coins">Coins: 0</div>
+    <div class="pill" id="speed">Speed: 1.0x</div>
+  </div>
+
+  <div class="bar">
+    <button class="btn" id="startBtn">Start</button>
+    <button class="btn" id="pauseBtn">Pause</button>
+    <button class="btn" id="restartBtn">Restart</button>
+    <button class="btn" id="slowBtn">– Speed</button>
+    <button class="btn" id="fastBtn">+ Speed</button>
+  </div>
+
+  <div class="right">
+    <div class="pill">🖥︎ Arrows/WASD</div>
+    <div class="pill">📱 Joystick</div>
+  </div>
+
+  <div id="hint">Avoid obstacles • Collect coins • P to pause • M to mute</div>
+</div>
+
+<div id="start">
+  <div id="title">Paper Plane Dash ✈️ — <span style="color:var(--accent)">Dhruv</span> Edition</div>
+  <div id="subtitle">Arrow keys/WASD on Mac • Joystick on phone • Tap Start</div>
+  <button class="btn" id="bigStart">Tap to Start</button>
+</div>
+
+<!-- Joystick -->
+<div id="stickWrap" aria-label="Virtual joystick"><div id="stick"></div></div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  let DPR = Math.max(1, Math.floor(window.devicePixelRatio || 1));
+  let W = 0, H = 0;
+
+  function resize() {
+    DPR = Math.max(1, Math.floor(window.devicePixelRatio || 1));
+    W = Math.floor(window.innerWidth * DPR);
+    H = Math.floor(window.innerHeight * DPR);
+    canvas.width = W; canvas.height = H;
+    canvas.style.width = (W / DPR) + 'px';
+    canvas.style.height = (H / DPR) + 'px';
+  }
+  window.addEventListener('resize', resize, {passive:true});
+  resize();
+
+  // UI
+  const startOverlay = document.getElementById('start');
+  const bigStart = document.getElementById('bigStart');
+  const startBtn = document.getElementById('startBtn');
+  const pauseBtn = document.getElementById('pauseBtn');
+  const restartBtn = document.getElementById('restartBtn');
+  const slowBtn = document.getElementById('slowBtn');
+  const fastBtn = document.getElementById('fastBtn');
+  const scoreEl = document.getElementById('score');
+  const coinsEl = document.getElementById('coins');
+  const speedEl = document.getElementById('speed');
+
+  // Input
+  const keys = new Set();
+  window.addEventListener('keydown', e => {
+    if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' ','Space','KeyW','KeyA','KeyS','KeyD','KeyP','KeyM'].includes(e.code)) e.preventDefault();
+    keys.add(e.code);
+    if (e.code === 'KeyP') togglePause();
+    if (e.code === 'KeyM') muted = !muted;
+  }, {passive:false});
+  window.addEventListener('keyup', e => keys.delete(e.code), {passive:true});
+
+  // Joystick
+  const stickWrap = document.getElementById('stickWrap');
+  const stick = document.getElementById('stick');
+  let pointerId = null, stickVec = {x:0,y:0}, stickCenter = {x:0,y:0};
+  const STICK_R = 50; // px radius (visual)
+  function setStick(x,y){
+    stick.style.transform = `translate(${x-28}px, ${y-28}px)`; // knob 56x56
+  }
+  function resetStick(){
+    stickVec.x = 0; stickVec.y = 0;
+    setStick(stickWrap.clientWidth/2, stickWrap.clientHeight/2);
+  }
+  function handlePointerDown(e){
+    if (pointerId !== null) return;
+    const p = e.changedTouches ? e.changedTouches[0] : e;
+    pointerId = p.identifier ?? p.pointerId ?? 0;
+    const rect = stickWrap.getBoundingClientRect();
+    stickCenter.x = rect.left + rect.width/2;
+    stickCenter.y = rect.top + rect.height/2;
+    handlePointerMove(e);
+  }
+  function handlePointerMove(e){
+    if (pointerId === null) return;
+    const p = e.changedTouches ? [...e.changedTouches].find(t=> (t.identifier??t.pointerId??0)===pointerId) : e;
+    if (!p) return;
+    const dx = p.clientX - stickCenter.x;
+    const dy = p.clientY - stickCenter.y;
+    const dist = Math.hypot(dx,dy);
+    const max = STICK_R;
+    const nx = dist>0 ? dx/dist : 0;
+    const ny = dist>0 ? dy/dist : 0;
+    const clamped = Math.min(dist, max);
+    stickVec.x = (clamped/max) * nx;
+    stickVec.y = (clamped/max) * ny;
+    setStick(stickWrap.clientWidth/2 + nx*clamped, stickWrap.clientHeight/2 + ny*clamped);
+  }
+  function handlePointerUp(e){
+    const ended = e.changedTouches ? [...e.changedTouches].some(t=> (t.identifier??t.pointerId??0)===pointerId) : true;
+    if (ended){ pointerId = null; resetStick(); }
+  }
+  stickWrap.addEventListener('pointerdown', handlePointerDown, {passive:false});
+  window.addEventListener('pointermove', handlePointerMove, {passive:false});
+  window.addEventListener('pointerup', handlePointerUp, {passive:true});
+  stickWrap.addEventListener('touchstart', handlePointerDown, {passive:false});
+  window.addEventListener('touchmove', handlePointerMove, {passive:false});
+  window.addEventListener('touchend', handlePointerUp, {passive:true});
+  resetStick();
+
+  // Sound (simple, optional)
+  let muted = false;
+  function beep(freq=600, time=0.06){
+    if (muted) return;
+    try{
+      const ac = beep.ac || (beep.ac = new (window.AudioContext||window.webkitAudioContext)());
+      const o = ac.createOscillator();
+      const g = ac.createGain();
+      o.type='sine'; o.frequency.value = freq;
+      g.gain.value = 0.05;
+      o.connect(g); g.connect(ac.destination);
+      const now = ac.currentTime;
+      o.start(now); o.stop(now+time);
+    }catch{}
+  }
+
+  // Game state
+  let running = false, paused = false;
+  let gameSpeed = 1.0;
+  let tPrev = performance.now();
+  const rand = (a,b)=> a + Math.random()*(b-a);
+
+  const player = {
+    x: 120, y: 0, vx:0, vy:0, speed: 420, r: 20, alive: true
+  };
+
+  const stars = [];
+  const obstacles = [];
+  const coins = [];
+  let score = 0, coinCount = 0, timeSurvived = 0, spawnTimer = 0, coinTimer = 0;
+
+  function resetGame(){
+    running = false; paused = false;
+    player.x = Math.max(120, W*0.18); player.y = H*0.5; player.vx=0; player.vy=0; player.alive=true;
+    obstacles.length = 0; coins.length = 0; stars.length = 0;
+    score = 0; coinCount = 0; timeSurvived = 0; spawnTimer=0; coinTimer=0; gameSpeed = 1.0;
+    // stars
+    for (let i=0;i<120;i++){
+      stars.push({x:Math.random()*W, y:Math.random()*H, z:rand(.3,1.6)});
+    }
+    updateUI();
+    draw(0); // paint start frame
+  }
+
+  function updateUI(){
+    scoreEl.textContent = 'Score: ' + Math.floor(score);
+    coinsEl.textContent = 'Coins: ' + coinCount;
+    speedEl.textContent = 'Speed: ' + gameSpeed.toFixed(1) + 'x';
+  }
+
+  function startGame(){
+    if (!running){
+      running = true; paused = false;
+      startOverlay.style.display='none';
+    }
+  }
+  function togglePause(){
+    if (!running) return;
+    paused = !paused;
+  }
+  function restartGame(){
+    resetGame();
+    startOverlay.style.display='flex';
+  }
+
+  startBtn.onclick = startGame;
+  bigStart.onclick = startGame;
+  pauseBtn.onclick = togglePause;
+  restartBtn.onclick = restartGame;
+  slowBtn.onclick = ()=>{ gameSpeed = Math.max(.6, +(gameSpeed-.1).toFixed(1)); updateUI(); };
+  fastBtn.onclick = ()=>{ gameSpeed = Math.min(2.2, +(gameSpeed+.1).toFixed(1)); updateUI(); };
+
+  function spawnObstacle(){
+    const h = rand(40, 110) * DPR;
+    const gapY = rand(h, H - h);
+    const w = rand(24, 42) * DPR;
+    const speed = rand(240, 360) * DPR;
+    obstacles.push({
+      x: W + w, y: gapY - h - rand(0,60), w, h, vx: -speed
+    });
+    obstacles.push({
+      x: W + w + rand(-12,12)*DPR, y: gapY + rand(0,60), w, h: h*0.9, vx: -speed*1.02
+    });
+  }
+
+  function spawnCoin(){
+    coins.push({
+      x: W + 20*DPR,
+      y: rand(40*DPR, H-40*DPR),
+      r: 10*DPR,
+      vx: -rand(240, 360)*DPR
+    });
+  }
+
+  function update(dt){
+    // controls
+    let ax = 0, ay = 0;
+    if (keys.has('ArrowLeft')||keys.has('KeyA')) ax -= 1;
+    if (keys.has('ArrowRight')||keys.has('KeyD')) ax += 1;
+    if (keys.has('ArrowUp')||keys.has('KeyW')) ay -= 1;
+    if (keys.has('ArrowDown')||keys.has('KeyS')) ay += 1;
+    // joystick
+    ax += stickVec.x;
+    ay += stickVec.y;
+
+    const len = Math.hypot(ax,ay);
+    if (len>1) { ax/=len; ay/=len; }
+    const speed = player.speed * gameSpeed;
+    player.x += ax * speed * dt;
+    player.y += ay * speed * dt;
+
+    // bounds
+    const pad = 18*DPR;
+    player.x = Math.max(pad, Math.min(W - pad, player.x));
+    player.y = Math.max(pad, Math.min(H - pad, player.y));
+
+    // stars parallax
+    for (const s of stars){
+      s.x -= (40 + 120*s.z) * gameSpeed * dt;
+      if (s.x < -4) { s.x = W + Math.random()*200; s.y = Math.random()*H; s.z = rand(.3,1.6); }
+    }
+
+    // spawns
+    spawnTimer -= dt * gameSpeed;
+    if (spawnTimer <= 0){
+      spawnObstacle();
+      spawnTimer = rand(.85, 1.35);
+    }
+
+    coinTimer -= dt * gameSpeed;
+    if (coinTimer <= 0){
+      spawnCoin();
+      coinTimer = rand(0.6, 1.0);
+    }
+
+    // move obstacles & coins
+    for (let i=obstacles.length-1;i>=0;i--){
+      const o = obstacles[i];
+      o.x += o.vx * dt * gameSpeed;
+      if (o.x + o.w < -10*DPR) obstacles.splice(i,1);
+    }
+    for (let i=coins.length-1;i>=0;i--){
+      const c = coins[i];
+      c.x += c.vx * dt * gameSpeed;
+      if (c.x + c.r < -10*DPR) coins.splice(i,1);
+    }
+
+    // collisions
+    // Player hitboxes (triangle-ish plane simplified to circle)
+    const pr = player.r * DPR;
+    for (const o of obstacles){
+      // rectangle-circle overlap
+      const cx = Math.max(o.x, Math.min(player.x, o.x + o.w));
+      const cy = Math.max(o.y, Math.min(player.y, o.y + o.h));
+      const dx = player.x - cx, dy = player.y - cy;
+      if (dx*dx + dy*dy < pr*pr){
+        player.alive = false; running = false; beep(200, .15);
+        startOverlay.style.display='flex';
+        document.getElementById('title').textContent = 'CRASH! Final Score: ' + Math.floor(score);
+        document.getElementById('subtitle').textContent = 'Press Restart or Tap Start to try again';
+        return;
+      }
+    }
+    // coin pickups
+    for (let i=coins.length-1;i>=0;i--){
+      const c = coins[i];
+      const dx = player.x - c.x;
+      const dy = player.y - c.y;
+      if (dx*dx + dy*dy < (pr + c.r)*(pr + c.r)){
+        coins.splice(i,1);
+        coinCount++; score += 25;
+        beep(900, .05);
+      }
+    }
+
+    timeSurvived += dt * gameSpeed;
+    score += (8 + gameSpeed*2) * dt * 60;
+  }
+
+  function draw(){
+    // sky gradient
+    const g = ctx.createLinearGradient(0,0,0,H);
+    g.addColorStop(0, '#0e1b3a');
+    g.addColorStop(1, '#071022');
+    ctx.fillStyle = g;
+    ctx.fillRect(0,0,W,H);
+
+    // stars
+    for (const s of stars){
+      ctx.globalAlpha = Math.min(1, .35 + .65*s.z);
+      ctx.fillStyle = '#b6e3ff';
+      ctx.fillRect(s.x, s.y, 1.2*DPR*s.z, 1.2*DPR*s.z);
+    }
+    ctx.globalAlpha = 1;
+
+    // coins
+    for (const c of coins){
+      // glow
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, c.r*1.6, 0, Math.PI*2);
+      ctx.fillStyle = 'rgba(255, 224, 128, 0.12)';
+      ctx.fill();
+      // coin
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, c.r, 0, Math.PI*2);
+      const cg = ctx.createRadialGradient(c.x-2*DPR, c.y-2*DPR, c.r*.2, c.x, c.y, c.r);
+      cg.addColorStop(0, '#fff7cc');
+      cg.addColorStop(1, '#e6b400');
+      ctx.fillStyle = cg;
+      ctx.fill();
+    }
+
+    // obstacles (pillars)
+    for (const o of obstacles){
+      ctx.fillStyle = '#1f2b52';
+      ctx.fillRect(o.x, o.y, o.w, o.h);
+      // rim
+      ctx.fillStyle = '#2b3a6e';
+      ctx.fillRect(o.x, o.y, o.w, 6*DPR);
+    }
+
+    // player plane (triangle with trail)
+    const px = player.x, py = player.y, r = player.r*DPR;
+    // trail
+    const trailLen = 26*DPR;
+    const wiggle = Math.sin(performance.now()/140) * 2*DPR;
+    const trailPoints = [
+      {x:px-r*1.4, y:py-4*DPR + wiggle},
+      {x:px-r*1.4, y:py+4*DPR - wiggle},
+      {x:px-r*1.4 - trailLen, y:py}
+    ];
+    const tg = ctx.createLinearGradient(px-r*1.4-trailLen, py, px-r*1.4, py);
+    tg.addColorStop(0, 'rgba(34,211,238,0)');
+    tg.addColorStop(1, 'rgba(34,211,238,.45)');
+    ctx.fillStyle = tg;
+    ctx.beginPath();
+    ctx.moveTo(trailPoints[0].x, trailPoints[0].y);
+    ctx.lineTo(trailPoints[1].x, trailPoints[1].y);
+    ctx.lineTo(trailPoints[2].x, trailPoints[2].y);
+    ctx.closePath();
+    ctx.fill();
+
+    // body
+    ctx.beginPath();
+    ctx.moveTo(px + r*1.2, py);
+    ctx.lineTo(px - r*1.2, py - r*0.8);
+    ctx.lineTo(px - r*0.6, py);
+    ctx.lineTo(px - r*1.2, py + r*0.8);
+    ctx.closePath();
+    const pg = ctx.createLinearGradient(px-r,py-r, px+r,py+r);
+    pg.addColorStop(0, '#a78bfa'); // accent2
+    pg.addColorStop(1, '#22d3ee'); // accent
+    ctx.fillStyle = pg;
+    ctx.fill();
+
+    // nose highlight
+    ctx.beginPath();
+    ctx.arc(px + r*1.05, py, r*0.22, 0, Math.PI*2);
+    ctx.fillStyle = 'rgba(255,255,255,.8)';
+    ctx.fill();
+
+    // HUD numbers updated externally
+  }
+
+  function loop(now){
+    requestAnimationFrame(loop);
+    if (!running || paused || !player.alive){
+      draw(); return;
+    }
+    const dt = Math.min(0.035, (now - tPrev)/1000);
+    tPrev = now;
+    update(dt);
+    draw();
+    updateUI();
+  }
+
+  // Boot
+  resetGame();
+  tPrev = performance.now();
+  requestAnimationFrame(loop);
+
+  // Accessibility: click anywhere to start on mobile
+  document.body.addEventListener('click', () => {
+    if (!running) startGame();
+  }, {passive:true});
+
+})();
+</script>
+</body>
+</html>
